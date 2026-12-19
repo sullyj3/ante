@@ -15,7 +15,7 @@ impl copy_cstring: Copy String with (.*) = deref
 /// This is so the returned C.String can always be freed separately regardless of how it was created.
 /// This will Fail if the string already contains any '\0' bytes.
 #pub
-from_string (s: Std.Prelude.String): String can Fail =
+from_string (s: ref Std.Prelude.String): String can Fail =
     length = len s
 
     has_null_terminator = length > 0 and s.characters.[length - 1] == '\0'

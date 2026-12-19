@@ -38,7 +38,7 @@ mode_to_c_mode (mode: FileMode): C.String =
 ///
 /// `path` will eventually become a proper path type.
 #pub
-open (path: String) (mode: FileMode): File can Fs, Fail =
+open (path: ref String) (mode: FileMode): File can Fs, Fail =
     c_path = C.from_string path
     c_mode = mode_to_c_mode mode
     c_file = fopen c_path c_mode

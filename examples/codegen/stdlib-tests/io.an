@@ -28,7 +28,7 @@ main () =
     write_test_file (clone path)
 
     // Test next_char reads the first character
-    f1 = File.open (clone path) Read
+    f1 = File.open path Read
     assert <| next_char f1 == 'l'
     assert <| next_char f1 == 'i'
     close f1
@@ -36,7 +36,7 @@ main () =
     assert (try (do File.open "/nonexistent_ante_dir/missing.txt" Read) is None)
 
     // Test next_line reads complete lines
-    var f2 = File.open (clone path) Read
+    var f2 = File.open path Read
     assert <| next_line f2 == "line1"
     assert <| next_line f2 == "line2"
     assert <| not eof f2
@@ -53,17 +53,17 @@ main () =
     close f2
 
     // Test iterating over file lines using the File Stream impl
-    f3 = File.open (clone path) Read
+    f3 = File.open path Read
     iter f3 println  // line1\nline2\nline3
 
     // Test print_to_file
-    var f4 = File.open (clone path) Write
+    var f4 = File.open path Write
     print_to_file f4 do
         print "printed "
         println 42
     close f4
 
-    var f5 = File.open (clone path) Read
+    var f5 = File.open path Read
     assert <| next_line f5 == "printed 42"
     close f5
 
