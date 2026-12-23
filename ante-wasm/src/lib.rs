@@ -159,7 +159,7 @@ impl Playground {
                 None => problems.push(Problem::error("This program has no `main` function to run")),
                 Some(main) => {
                     // Generics are monomorphized as that is how an optimized build compiles them
-                    let program = lower_generics(&self.db, GenericsStrategy::Mono, false);
+                    let program = lower_generics(&self.db, vec![main.top_level_item], GenericsStrategy::Mono, false);
                     c = Some(build_c_file(&program, POINTER_SIZE, Some(main)));
                 },
             }

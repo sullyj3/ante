@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use cst::{
-    Attribute, Constructor, Declaration, ExportEntry, ImportItem, Lambda, MemberAccess, Name, PUB_ATTRIBUTE, Parameter,
-    Pattern,
+    Attribute, Comptime, Constructor, Declaration, EVAL_NAME, Eval, ExportEntry, ImportItem, Lambda, MemberAccess,
+    Name, PUB_ATTRIBUTE, Parameter, Pattern,
 };
 use ids::{ExprId, NameId, PathId, PatternId, TopLevelId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -900,6 +900,12 @@ impl<'tokens> Parser<'tokens> {
                 id = self.new_top_level_id_from_name_id(trait_impl.name);
                 TopLevelItemKind::TraitImpl(trait_impl)
             },
+            // Attributes on an eval would have no meaning
+            Token::GreaterThan if attributes.is_empty() => {
+                let eval = self.parse_eval()?;
+                id = self.new_top_level_id_from_name_id(eval.name);
+                TopLevelItemKind::Comptime(Comptime::Eval(eval))
+            },
             _ => return self.expected("a top-level item"),
         };
 
@@ -938,6 +944,19 @@ impl<'tokens> Parser<'tokens> {
             self.diagnostics.push(Diagnostic::PubWithArguments { location: location.clone() });
         }
         Ok(Attribute { name, args, location })
+    }
+
+    /// eval: '>' (block | expression)
+    fn parse_eval(&mut self) -> Result<Eval> {
+        let location = self.current_token_location();
+        self.advance(); // `>`
+        let name = self.static_name(EVAL_NAME);
+        let name = self.push_name(name, location);
+        let expr = match self.current_token() {
+            Token::Indent => self.parse_block()?,
+            _ => self.parse_expression()?,
+        };
+        Ok(Eval { name, expr })
     }
 
     /// attributes: (attribute newline?)*

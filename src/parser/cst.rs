@@ -60,6 +60,9 @@ impl TopLevelItem {
 
 pub const PUB_ATTRIBUTE: &str = "pub";
 
+/// Unspellable name of the function each [Eval] is desugared into
+pub const EVAL_NAME: &str = "$eval";
+
 /// A `#name arg0 arg1 .. argN` annotation on a top-level item
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Clone)]
 pub struct Attribute {
@@ -1140,10 +1143,20 @@ pub struct Extern {
     pub name: String,
 }
 
+/// `> expr` at the top level: an expression whose value is shown by `ante --eval`, and which is only type
+/// checked otherwise.
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+pub struct Eval {
+    /// Always [EVAL_NAME]. No other item can refer to it.
+    pub name: NameId,
+    pub expr: ExprId,
+}
+
 /// A top-level item evaluated at compile-time
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum Comptime {
     Expr(ExprId),
+    Eval(Eval),
     Derive(Vec<PathId>),
     Definition(Definition),
 }

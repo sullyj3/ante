@@ -1016,7 +1016,12 @@ impl<'contents> Iterator for Lexer<'contents> {
             (';', _) => self.advance_with(Token::Semicolon),
             (',', _) => self.advance_with(Token::Comma),
             ('<', _) => self.advance_with(Token::LessThan),
-            ('>', _) => self.advance_with(Token::GreaterThan),
+            ('>', _) => {
+                // A `>` starting a top-level line begins an eval, which may be a block. Anywhere
+                // else it is an operator, after which an indent continues the expression.
+                self.previous_token_expects_indent = self.token_start_position.column_number == 1;
+                self.advance_with(Token::GreaterThan)
+            },
             ('/', _) => self.advance_with(Token::Divide),
             ('\\', _) => self.advance_with(Token::Backslash),
             ('&', _) => self.advance_with(Token::Ampersand),

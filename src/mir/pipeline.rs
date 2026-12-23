@@ -5,15 +5,15 @@ use super::{Program, builder, cycles::Cycles};
 use crate::{
     cli::GenericsStrategy,
     incremental::{
-        GetCrateGraph, GetItem, GetItemRaw, GetTypeBody, OverflowChecks, Parse, TargetPointerSize, TypeCheck,
+        GetCrateGraph, GetItem, GetItemRaw, GetTypeBody, OverflowChecks, Parse, RawItem, TargetPointerSize, TypeCheck,
     },
     parser::ids::TopLevelId,
     timings::time_subphase,
 };
 
-/// Builds the whole program and lowers its effects. Generics and unwinding are still to be
-/// lowered.
-pub fn build_optimized<Db>(compiler: &Db, show_time: bool) -> Program
+/// Builds the program reachable from `roots` and lowers its effects. Generics and unwinding are
+/// still to be lowered.
+pub fn build_optimized<Db>(compiler: &Db, roots: Vec<TopLevelId>, show_time: bool) -> Program
 where
     Db: DbGet<TypeCheck>
         + DbGet<GetItem>
@@ -24,15 +24,14 @@ where
         + DbGet<OverflowChecks>
         + Sync,
 {
-    let mut program =
-        time_subphase("build", show_time, || builder::build_program(compiler, collect_all_items(compiler)));
+    let mut program = time_subphase("build", show_time, || builder::build_program(compiler, roots));
     program.lower_effects(show_time);
     program
 }
 
-/// Builds the whole program and lowers its effects and generics away with the given strategy,
-/// after which it is ready for code generation
-pub fn lower_generics<Db>(compiler: &Db, strategy: GenericsStrategy, show_time: bool) -> Program
+/// Builds the program reachable from `roots` and lowers its effects and generics away with the
+/// given strategy, after which it is ready for code generation.
+pub fn lower_generics<Db>(compiler: &Db, roots: Vec<TopLevelId>, strategy: GenericsStrategy, show_time: bool) -> Program
 where
     Db: DbGet<TypeCheck>
         + DbGet<GetItem>
@@ -45,7 +44,7 @@ where
         + Sync,
 {
     let ptr_size = TargetPointerSize.get(compiler);
-    let mut program = build_optimized(compiler, show_time);
+    let mut program = build_optimized(compiler, roots, show_time);
     let pass = |program, label, f: &dyn Fn(Program) -> Program| time_subphase(label, show_time, || f(program));
     program = match strategy {
         GenericsStrategy::Mono => pass(program, "monomorphize", &Program::monomorphize),
@@ -69,6 +68,21 @@ where
     program.assert_valid(strategy == GenericsStrategy::Mono);
 
     program
+}
+
+/// The items to build when showing a program without selecting an entry point: those which mention
+/// `main`, or every item if there are none.
+pub fn roots_without_entry_point<Db>(compiler: &Db) -> Vec<TopLevelId>
+where
+    Db: DbGet<GetCrateGraph> + DbGet<Parse> + DbGet<GetItemRaw>,
+{
+    let items = collect_all_items(compiler);
+    let mentions_main = |item: &TopLevelId| {
+        let RawItem(_, context) = GetItemRaw(*item).get(compiler);
+        context.names.values().any(|name| name.as_str() == "main")
+    };
+    let roots: Vec<_> = items.iter().copied().filter(mentions_main).collect();
+    if roots.is_empty() { items } else { roots }
 }
 
 /// Collect all items in the program.

@@ -1,0 +1,50 @@
+type Shape =
+   | Circle I32
+   | Rect I32 I32
+
+area (s: Shape): I32 =
+    match s
+    | Circle r -> 3 * r * r
+    | Rect w h -> w * h
+
+checked_area (s: Shape): I32 can Fail =
+    result = area s
+    if result < 0 then fail ()
+    result
+
+> area (Circle 5)
+
+/// Printing is allowed, and a block's value is its last expression
+>
+    x = area (Rect 3 4)
+    println "tracing"
+    x * 2
+
+/// Any other effect must be handled
+> try do checked_area (Rect -1 4)
+
+> println "unit"
+
+/// An eval can use definitions after it, and is separate from any others
+> "later: ${later}"
+
+later: I32 = 7
+
+> later >
+    3
+
+/// This isn't run
+main () = println "main"
+
+// args: --eval --no-color
+// expected stdout:
+// examples/codegen/eval.an:15: 75
+// examples/codegen/eval.an:18:
+// tracing
+// 24
+// examples/codegen/eval.an:24: None
+// examples/codegen/eval.an:26:
+// unit
+// ()
+// examples/codegen/eval.an:29: later: 7
+// examples/codegen/eval.an:33: true

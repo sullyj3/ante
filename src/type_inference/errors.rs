@@ -37,6 +37,8 @@ pub enum TypeErrorKind {
     MainFn,
     /// Effects other than those in `IO` were used in `main`
     MainEffects,
+    /// Effects other than those in the Prelude's `Eval` were used in an eval
+    EvalEffects,
     /// A name is bound (actual) with a type conflicting with a previous binding (expected)
     NameAlreadyBound,
     /// A pattern's type (actual) does not match the type of the value being matched (expected)
@@ -95,6 +97,9 @@ impl TypeErrorKind {
             },
             TypeErrorKind::MainEffects => {
                 format!("{} here uses {actual} but it should only use {expected}", "main".purple())
+            },
+            TypeErrorKind::EvalEffects => {
+                format!("This eval uses {actual} but it should only use {expected}")
             },
             TypeErrorKind::NameAlreadyBound => {
                 format!("This is bound to type {actual} here but was previously bound to type {expected}")
