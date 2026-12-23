@@ -56,6 +56,10 @@ pub struct FileArgs {
     #[arg(long, short, group = "compile_mode")]
     pub check: bool,
 
+    /// Run each eval, written `> expr`, in the given files and show its result
+    #[arg(long, group = "compile_mode")]
+    pub eval: bool,
+
     /// Build the resulting binary without running it afterward
     #[arg(long, short, group = "compile_mode")]
     pub build: bool,
@@ -78,6 +82,7 @@ impl FileArgs {
         !self.files.is_empty()
             || self.compile.has_arguments()
             || self.check
+            || self.eval
             || self.build
             || self.emit.is_some()
             || self.emit_all

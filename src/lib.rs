@@ -3,6 +3,7 @@
 pub mod codegen;
 mod definition_collection;
 pub mod dependencies;
+pub mod eval;
 pub mod find_files;
 pub mod lexer;
 pub mod mir;

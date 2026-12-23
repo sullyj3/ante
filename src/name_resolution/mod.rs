@@ -23,8 +23,8 @@ use crate::{
     name_resolution::{builtin::Builtin, namespace::CrateId},
     parser::{
         cst::{
-            Comptime, Constructor, Definition, Expr, Generics, Handle, ItemName, Name, Path, Pattern, TopLevelItemKind,
-            Type, TypeDefinition, TypeDefinitionBody, TypeKind,
+            Comptime, Constructor, Definition, EVAL_NAME, Expr, Generics, Handle, ItemName, Name, Path, Pattern,
+            TopLevelItemKind, Type, TypeDefinition, TypeDefinitionBody, TypeKind,
         },
         desugar_context::DesugarContext,
         get_item::TraitDefinition,
@@ -668,8 +668,13 @@ impl<'local, 'inner> Resolver<'local, 'inner> {
     /// Link a global whose name is expected to be in `self.names_in_global_scope`
     fn link_existing_global(&mut self, name_id: NameId) {
         let name = &self.context[name_id];
-        // panic safety: `name` should already be declared in global scope
-        let id = self.names_in_global_scope.definitions[name];
+        let id = if name.as_str() == EVAL_NAME {
+            // An eval is never declared since nothing can refer to it
+            TopLevelName::new(self.item, name_id)
+        } else {
+            // panic safety: `name` should already be declared in global scope
+            self.names_in_global_scope.definitions[name]
+        };
         let origin = Origin::TopLevelDefinition(id);
         self.top_level_names.push(name_id);
         self.name_links.insert(name_id, origin);
@@ -1345,6 +1350,7 @@ impl<'local, 'inner> Resolver<'local, 'inner> {
     fn resolve_comptime(&mut self, comptime: &Comptime) {
         match comptime {
             Comptime::Expr(expr_id) => self.resolve_expr(*expr_id),
+            Comptime::Eval(_) => unreachable!("Desugared by GetItem"),
             Comptime::Derive(paths) => {
                 for path in paths {
                     self.link(*path, Deferral::None, true);

@@ -46,6 +46,7 @@ use ante::{
     },
     codegen, dependencies,
     diagnostics::{Diagnostic, DiagnosticKind, collect_all_diagnostics},
+    eval,
     files::{make_compiler, write_metadata},
     find_files,
     incremental::{
@@ -83,6 +84,7 @@ struct CompileRequest {
     run: bool,
     delete_binary: bool,
     check: bool,
+    eval: bool,
     emit: Option<EmitTarget>,
     emit_all: bool,
     program_args: Vec<OsString>,
@@ -97,6 +99,7 @@ impl CompileRequest {
             run: !args.build,
             delete_binary: args.delete_binary,
             check: args.check,
+            eval: args.eval,
             emit: args.emit,
             emit_all: args.emit_all,
             program_args: Vec::new(),
@@ -111,6 +114,7 @@ impl CompileRequest {
             run,
             delete_binary,
             check: false,
+            eval: false,
             emit: None,
             emit_all: false,
             program_args,
@@ -191,20 +195,36 @@ fn compile(request: CompileRequest) {
         Some(EmitTarget::Ir) => {
             display_ir(&mut compiler, resolve_backend(options.backend), options.show_time, opt_level, generics)
         },
+        None if request.eval => {
+            let link_options = build_link_options(&mut compiler, options);
+            let build = BuildOptions {
+                backend: resolve_backend(options.backend),
+                show_time: options.show_time,
+                opt_level,
+                generics,
+                link_options: &link_options,
+            };
+            let diagnostics;
+            (diagnostics, program_status) = eval_all(&mut compiler, &request.files, &build);
+            diagnostics
+        },
         None => {
             let link_options = build_link_options(&mut compiler, options);
+            let build = BuildOptions {
+                backend: resolve_backend(options.backend),
+                show_time: options.show_time,
+                opt_level,
+                generics,
+                link_options: &link_options,
+            };
             let diagnostics;
             (diagnostics, program_status) = codegen_all(
                 &mut compiler,
-                resolve_backend(options.backend),
+                &build,
                 &program_name,
                 request.run,
                 request.delete_binary,
-                options.show_time,
-                opt_level,
-                generics,
                 options.bin.as_deref(),
-                &link_options,
                 &request.program_args,
             );
             diagnostics
@@ -439,7 +459,8 @@ fn display_optimized_mir(compiler: &mut Db) -> BTreeSet<Diagnostic> {
     let diagnostics = collect_all_diagnostics(compiler);
     let (errors, _) = classify_diagnostics(&diagnostics);
     if errors == 0 {
-        println!("{}", mir::pipeline::build_optimized(compiler, false));
+        let roots = mir::pipeline::roots_without_entry_point(compiler);
+        println!("{}", mir::pipeline::build_optimized(compiler, roots, false));
     }
     diagnostics
 }
@@ -448,7 +469,8 @@ fn display_lowered_mir(compiler: &mut Db, generics: GenericsStrategy) -> BTreeSe
     let diagnostics = collect_all_diagnostics(compiler);
     let (errors, _) = classify_diagnostics(&diagnostics);
     if errors == 0 {
-        let program = mir::pipeline::lower_generics(compiler, generics, false);
+        let roots = mir::pipeline::roots_without_entry_point(compiler);
+        let program = mir::pipeline::lower_generics(compiler, roots, generics, false);
         println!("{program}");
     }
     diagnostics
@@ -466,7 +488,8 @@ fn display_ir(
                 codegen_llvm(compiler, show_time, opt_level, generics, true, None);
             },
             cli::Backend::C => {
-                let program = mir::pipeline::lower_generics(compiler, generics, false);
+                let roots = mir::pipeline::roots_without_entry_point(compiler);
+                let program = mir::pipeline::lower_generics(compiler, roots, generics, false);
                 print!("{}", codegen::c::build_c_file(&program, TargetPointerSize.get(compiler), None));
             },
             _ => unreachable!("resolve_backend only returns backends this compiler can run"),
@@ -492,23 +515,39 @@ fn build_link_options(compiler: &mut Db, args: &CompileArgs) -> codegen::LinkOpt
     options
 }
 
+/// How to build a binary, shared by each binary built
+struct BuildOptions<'a> {
+    backend: cli::Backend,
+    show_time: bool,
+    opt_level: OptLevel,
+    generics: GenericsStrategy,
+    link_options: &'a codegen::LinkOptions,
+}
+
 /// Check the program, codegen the whole thing through the chosen backend, then optionally run it.
-#[allow(clippy::too_many_arguments)]
 fn codegen_all(
-    compiler: &mut Db, backend: cli::Backend, program_name: &str, run: bool, delete_binary: bool, show_time: bool,
-    opt_level: OptLevel, generics: GenericsStrategy, bin: Option<&str>, link_options: &codegen::LinkOptions,
+    compiler: &mut Db, build: &BuildOptions, program_name: &str, run: bool, delete_binary: bool, bin: Option<&str>,
     program_args: &[OsString],
 ) -> (BTreeSet<Diagnostic>, i32) {
-    let (diagnostics, selected_main) = match check_and_select_main(compiler, show_time, bin) {
+    let (diagnostics, selected_main) = match check_and_select_main(compiler, build.show_time, bin) {
         Ok(ok) => ok,
         Err(diagnostics) => return (diagnostics, 0),
     };
 
-    let ready = match backend {
+    let ready = build_binary(compiler, build, selected_main, program_name);
+    let status = if ready && run { run_binary(program_name, delete_binary, program_args) } else { 0 };
+    (diagnostics, status)
+}
+
+/// Build a binary whose entry point is `main`, returning whether this succeeded. The program should
+/// already be free of errors.
+fn build_binary(compiler: &Db, build: &BuildOptions, main: TopLevelName, program_name: &str) -> bool {
+    let BuildOptions { backend, show_time, opt_level, generics, link_options } = *build;
+    match backend {
         #[cfg(feature = "llvm")]
         cli::Backend::Llvm => {
             let (modules, runtime_linked) =
-                match codegen_llvm(compiler, show_time, opt_level, generics, false, Some(selected_main)) {
+                match codegen_llvm(compiler, show_time, opt_level, generics, false, Some(main)) {
                     Some(result) => (result.objects, result.runtime_linked),
                     None => (Vec::new(), false),
                 };
@@ -516,17 +555,71 @@ fn codegen_all(
         },
         cli::Backend::C => {
             let program = time_phase("Lowering generics", show_time, || {
-                mir::pipeline::lower_generics(compiler, generics, show_time)
+                mir::pipeline::lower_generics(compiler, vec![main.top_level_item], generics, show_time)
             });
             let ptr_size = TargetPointerSize.get(compiler);
-            let main = Some(selected_main);
-            codegen::c::codegen_c(&program, ptr_size, program_name, opt_level, main, link_options, show_time)
+            codegen::c::codegen_c(&program, ptr_size, program_name, opt_level, Some(main), link_options, show_time)
         },
         _ => unreachable!("resolve_backend only returns backends this compiler can run"),
+    }
+}
+
+/// Check the program, then build and run each eval in the given files, printing the results.
+/// Returns a non-zero status if any of them failed.
+fn eval_all(compiler: &mut Db, files: &[PathBuf], build: &BuildOptions) -> (BTreeSet<Diagnostic>, i32) {
+    let diagnostics = time_phase("Diagnostics", build.show_time, || collect_all_diagnostics(compiler));
+    if classify_diagnostics(&diagnostics).0 != 0 {
+        return (diagnostics, 0);
+    }
+
+    let directory = std::env::temp_dir().join(format!("ante-eval-{}", std::process::id()));
+    if let Err(error) = std::fs::create_dir_all(&directory) {
+        eprintln!("{}: failed to create {}: {error}", "error".red(), directory.display());
+        return (diagnostics, 1);
+    }
+
+    let crate_root = GetCrateGraph.get(compiler)[&CrateId::LOCAL].path.clone();
+    let mut status = 0;
+    for path in files {
+        let file = SourceFileId::new(CrateId::LOCAL, SourceFileId::normalize_path(&crate_root, path));
+        for (index, item) in eval::evals_in_file(compiler, file).into_iter().enumerate() {
+            let program_name = directory.join(format!("eval{index}")).to_string_lossy().into_owned();
+            let line = item.location.span.start.line_number;
+            let succeeded = build_binary(compiler, build, item.name, &program_name)
+                && show_eval(path, line, eval::run_eval(&binary_name(&program_name), eval::TIMEOUT));
+            if !succeeded {
+                status = 1;
+            }
+        }
+    }
+
+    // Failing to clean up a temporary directory shouldn't hide the results
+    let _ = std::fs::remove_dir_all(&directory);
+    (diagnostics, status)
+}
+
+/// Print the result of the eval on the given line, returning whether it succeeded
+fn show_eval(path: &Path, line: u32, result: std::io::Result<eval::EvalOutput>) -> bool {
+    let (output, failure) = match result {
+        Ok(eval::EvalOutput { output, status: Some(status) }) => {
+            (output, (!status.success()).then(|| format!("failed with {status}")))
+        },
+        Ok(eval::EvalOutput { output, status: None }) => {
+            (output, Some(format!("stopped after {} seconds", eval::TIMEOUT.as_secs())))
+        },
+        Err(error) => (String::new(), Some(format!("failed to run: {error}"))),
     };
 
-    let status = if ready && run { run_binary(program_name, delete_binary, program_args) } else { 0 };
-    (diagnostics, status)
+    // Longer output starts on its own line so that all of it lines up
+    let output = output.trim_end_matches('\n');
+    if !output.is_empty() {
+        let separator = if output.contains('\n') { "\n" } else { " " };
+        println!("{}:{line}:{separator}{output}", path.display());
+    }
+    if let Some(failure) = &failure {
+        println!("{}:{line}: eval {failure}", path.display());
+    }
+    failure.is_none()
 }
 
 /// Collect diagnostics and pick the `main` function to use if there are multiple or 0.

@@ -1,0 +1,40 @@
+read_line (): I32 can Fs = 0
+
+effect Ask =
+    ask: fn Unit -> I32
+
+> read_line ()
+
+> ask ()
+
+> 1 + true
+
+// Panicking is allowed
+checked (x: I32): I32 can Panic = if x > 0 then x else panic "negative"
+
+> checked 3
+
+#pub
+> 2
+
+// args: --check --no-color
+// expected exit status: 1
+// expected stderr:
+// examples/typechecking/eval_effects.an:6:1
+// 6 | > read_line ()	// error: This eval uses Print, Fs but it should only use Print, Panic
+//   | ^
+// 
+// examples/typechecking/eval_effects.an:8:1
+//  8 | > ask ()	// error: This eval uses Print, Ask but it should only use Print, Panic
+//    | ^
+// 
+// examples/typechecking/eval_effects.an:10:7
+// 10 | > 1 + true	// error: Argument 2 has type Bool but I32 was expected
+//    |       ^^^^
+// 
+// examples/typechecking/eval_effects.an:18:1
+// 17 | #pub
+// 18 | > 2	// error: Expected a top-level item but found `>`
+//    | ^
+// 
+// Found 4 errors and 0 warnings

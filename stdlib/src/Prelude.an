@@ -65,7 +65,7 @@ export String, Cast, cast, cast_same, cast_ptr_usz, cast_usz_ptr, cast_u8_u16, c
     clone_string, Print, write, write_char, write_u64, write_i64, write_f64, print_to_sink,
     print_to_stdout, print_to_stderr, dbg, Display, print, println, print_u8, print_u16, print_u32, print_u64,
     print_usz, print_i8, print_i16, print_i32, print_i64, print_isz, print_char, print_f64, print_f32,
-    print_pair, print_string, print_maybe, print_bool, print_ref, print_array, Fail, fail, try, on_fail,
+    print_pair, print_string, print_maybe, print_bool, print_unit, print_ref, print_array, Fail, fail, try, on_fail,
     fail_if, or_panic, panic_on_fail, abort_on_fail, Stream, stream, Emit, emit, iter, stream_fn,
     stream_once_fn, stream_array, map, filter, foldl, (for), (while), Loop, (break), (continue), stream_range,
     Vec, print_vec, extract_vec, insert_vec, stream_vec, stream_ref_vec, eq_vec, drop_vec, clone_vec, cmp_vec,
@@ -121,6 +121,10 @@ effect Net =
 /// This may expand over time.
 #pub
 effect IO = Fs, Net, Print, Panic
+
+/// The set of all effects an eval (`> expr`) may use. These are safe to run each time a file is changed.
+/// This type is referred to by name internally in the compiler.
+effect Eval = Print, Panic
 
 /// Mutating a place `'p`, which invalidates any reference to an unstable place within it like `'p!`.
 /// This is performed by assigning through a `mut 'p` reference and cannot be handled.

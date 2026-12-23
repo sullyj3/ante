@@ -14,7 +14,7 @@ use smallbitvec::SmallBitVec;
 use crate::{
     diagnostics::{Diagnostic, Location},
     incremental::{
-        self, AllDefinitions, DbHandle, Definitions, ExportedDefinitions, ExportedTypes, GetItem, Resolve,
+        self, AllDefinitions, AllTypes, DbHandle, Definitions, ExportedDefinitions, ExportedTypes, GetItem, Resolve,
         TargetPointerSize, TypeCheck, TypeCheckSCC,
     },
     iterator_extensions::{map_btree, mapvec},
@@ -696,11 +696,17 @@ impl<'local, 'inner> TypeChecker<'local, 'inner> {
         origin == self.prelude_definition_origin("break") || origin == self.prelude_definition_origin("continue")
     }
 
-    /// Returns the `IO` effect alias defined in the Prelude
-    fn get_io_effects(&mut self) -> Type {
-        let io_name = prelude_type_name(self.compiler, "IO");
-        self.with_next_id(|next_id| crate::type_inference::types::expand_effect_alias(self.compiler, io_name, next_id))
-            .expect("ICE: IO effect not found in Prelude")
+    /// Returns the effects of the possibly private effect alias `name` defined in the Prelude
+    fn prelude_effect_alias(&mut self, name: &str) -> Type {
+        let types = AllTypes(SourceFileId::prelude()).get(self.compiler);
+        let alias = types.get(&Arc::new(name.to_string())).copied();
+        alias
+            .and_then(|alias| {
+                self.with_next_id(|next_id| {
+                    crate::type_inference::types::expand_effect_alias(self.compiler, alias, next_id)
+                })
+            })
+            .unwrap_or_else(|| panic!("ICE: effect alias {name} not found in Prelude"))
     }
 
     fn finish(mut self, items: Vec<(TopLevelId, TypeMaps)>) -> TypeCheckSCCResult {
@@ -2332,7 +2338,8 @@ impl<'local, 'inner> TypeChecker<'local, 'inner> {
     }
 
     /// If the current item is the main function, ensure it has the expected signature
-    /// `fn Unit -> Unit can IO` and remember it for [Self::create_entry_point]
+    /// `fn Unit -> Unit can IO` and remember it for [Self::create_entry_point]. An eval is
+    /// treated the same but may only use the effects in `Eval`, so that it is safe to run at any time.
     fn check_for_main(&mut self, pattern: PatternId, typ: &Type, is_top_level: bool) {
         let Some(item) = self.current_item else { return };
 
@@ -2341,9 +2348,11 @@ impl<'local, 'inner> TypeChecker<'local, 'inner> {
         }
 
         let cst::Pattern::Variable(name) = *self.pattern_of(pattern) else { return };
-        if self.current_extended_context()[name].as_str() != "main" {
-            return;
-        }
+        let (allowed_effects, effect_error) = match self.current_extended_context()[name].as_str() {
+            "main" => ("IO", TypeErrorKind::MainEffects),
+            cst::EVAL_NAME => ("Eval", TypeErrorKind::EvalEffects),
+            _ => return,
+        };
 
         let main_effects = self.next_variable(kinds::Kind::Effect);
 
@@ -2362,18 +2371,18 @@ impl<'local, 'inner> TypeChecker<'local, 'inner> {
 
         // A drop may still add an effect of IO to the row of main once it is borrow checked, so
         // each open end of the row is bounded by IO rather than closed here
-        let io = self.get_io_effects();
-        let effects_allowed = self.try_unify(&main_effects, &io).is_ok();
+        let allowed = self.prelude_effect_alias(allowed_effects);
+        let effects_allowed = self.try_unify(&main_effects, &allowed).is_ok();
         if effects_allowed {
             for end in self.collect_effects(&main_effects, &TypeBindings::default()) {
                 if let Type::Variable(end) = end {
-                    self.effect_bounds.insert(end, io.clone());
+                    self.effect_bounds.insert(end, allowed.clone());
                     self.deferred_effect_defaults.push(end);
                 }
             }
         } else {
             self.default_unshared_effects_to_pure(typ, typ);
-            self.unify(&main_effects, &io, TypeErrorKind::MainEffects, pattern);
+            self.unify(&main_effects, &allowed, effect_error, pattern);
         }
 
         if is_function && effects_allowed && is_top_level {

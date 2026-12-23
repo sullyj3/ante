@@ -10,9 +10,9 @@ use crate::{
     lexer::token::{FloatKind, IntegerKind},
     parser::{
         cst::{
-            self, Argument, Constructor, Definition, Expr, GenericParam, If, Lambda, Literal, Parameter, Path, Pattern,
-            SequenceItem, TopLevelItem, TopLevelItemKind, TraitImpl, TraitOrEffectDefinition, Type, TypeDefinitionBody,
-            TypeKind,
+            self, Argument, Comptime, Constructor, Definition, Eval, Expr, GenericParam, If, Lambda, Literal,
+            Parameter, Path, Pattern, SequenceItem, TopLevelItem, TopLevelItemKind, TraitImpl, TraitOrEffectDefinition,
+            Type, TypeDefinitionBody, TypeKind,
         },
         desugar_context::DesugarContext,
         ids::{ExprId, NameId, PathId, PatternId, TopLevelId, TopLevelName},
@@ -64,6 +64,18 @@ pub fn get_item_impl(context: &GetItem, db: &DbHandle) -> (Shared<TopLevelItem>,
             desugar_expression(definition.rhs, &mut new_context);
             (item, Shared::new(new_context))
         },
+        TopLevelItemKind::Comptime(Comptime::Eval(eval)) => {
+            let mut new_context = DesugarContext::new(context);
+            let definition = desugar_eval(eval, &mut new_context);
+            desugar_expression(definition.rhs, &mut new_context);
+            let new_item = Shared::new(TopLevelItem {
+                attributes: item.attributes.clone(),
+                comments: item.comments.clone(),
+                kind: TopLevelItemKind::Definition(definition),
+                id: item.id,
+            });
+            (new_item, Shared::new(new_context))
+        },
         _ => {
             let new_context = DesugarContext::new(context);
             (item, Shared::new(new_context))
@@ -72,6 +84,35 @@ pub fn get_item_impl(context: &GetItem, db: &DbHandle) -> (Shared<TopLevelItem>,
 
     incremental::exit_query();
     result
+}
+
+/// Desugars `> expr` into `$eval () = Std.Print.println expr`. Like `main`, this is given an
+/// entry point when it is type checked.
+///
+/// If `expr` is a block, only its last expression is printed so that it may refer to the block's
+/// variables.
+fn desugar_eval(eval: &Eval, context: &mut DesugarContext) -> Definition {
+    let location = context.expr_location(eval.expr).clone();
+    let mut statements = match &context[eval.expr] {
+        Expr::Sequence(items) => items.clone(),
+        _ => Vec::new(),
+    };
+    let result = statements.pop().map_or(eval.expr, |item| item.expr);
+
+    let println = std_variable(&["Std", "Print", "println"], &location, context);
+    let call = Expr::Call(cst::Call { function: println, arguments: vec![Argument::explicit(result)] });
+    let mut body = context.push_expr(call, location.clone());
+    if !statements.is_empty() {
+        statements.push(SequenceItem { expr: body, comments: Vec::new() });
+        body = context.push_expr(Expr::Sequence(statements), location.clone());
+    }
+
+    let unit = context.push_pattern(Pattern::Literal(Literal::Unit), location.clone());
+    let lambda = push_lambda(vec![Parameter::new(unit)], body, cst::LambdaKind::Function, &location, context);
+
+    let name_location = context.name_location(eval.name).clone();
+    let pattern = context.push_pattern(Pattern::Variable(eval.name), name_location);
+    Definition::new(false, false, pattern, lambda)
 }
 
 /// Desugars

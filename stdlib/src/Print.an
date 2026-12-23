@@ -133,5 +133,9 @@ impl print_bool: Display Bool pure with
         else print "false"
 
 #pub
+impl print_unit: Display Unit pure with
+    print _ = write "()"
+
+#pub
 impl print_ref {Display a e}: Display (ref a) e with
     print x = print x.*

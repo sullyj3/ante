@@ -1416,6 +1416,13 @@ impl<'a> CstDisplay<'a> {
                 write!(f, "#")?;
                 self.fmt_expr(*expr_id, context, f)
             },
+            Comptime::Eval(eval) => {
+                write!(f, ">")?;
+                if !matches!(context.get_expr(eval.expr), Expr::Sequence(_)) {
+                    write!(f, " ")?;
+                }
+                self.fmt_expr(eval.expr, context, f)
+            },
             Comptime::Derive(paths) => {
                 write!(f, "derive")?;
                 for path in paths {

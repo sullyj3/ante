@@ -10,8 +10,8 @@ use inkwell::{
     targets::{CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine},
     types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, StructType},
     values::{
-        AggregateValue, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, InstructionOpcode, InstructionValue, IntValue,
-        PhiValue, PointerValue,
+        AggregateValue, BasicValue, BasicValueEnum, FunctionValue, GlobalValue, InstructionOpcode, InstructionValue,
+        IntValue, PhiValue, PointerValue,
     },
 };
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
@@ -53,7 +53,11 @@ pub fn codegen_llvm(
     // Whole-program for now; ideally `CodegenLlvmResult` could be split per item.
     // NOTE: Monomorphization being whole-program essentially prevents the above comment
     let program = crate::timings::time_phase("Lowering generics", show_time, || {
-        mir::pipeline::lower_generics(compiler, generics, show_time)
+        let roots = match selected_main {
+            Some(main) => vec![main.top_level_item],
+            None => mir::pipeline::roots_without_entry_point(compiler),
+        };
+        mir::pipeline::lower_generics(compiler, roots, generics, show_time)
     });
     crate::timings::time_phase("LLVM codegen", show_time, || {
         codegen_llvm_for_program(&program, opt_level, emit_ir, show_time, selected_main)
@@ -1076,7 +1080,9 @@ impl<'ctx> ModuleContext<'ctx> {
                 // Indexing by elements tells alias analysis the scaling cannot wrap
                 if let Some((index, size)) = Self::scaled_index(offset) {
                     let element = i8_type.array_type(size);
-                    return Some(unsafe { self.builder.build_in_bounds_gep(element, pointer, &[index], "") }.unwrap().into());
+                    return Some(
+                        unsafe { self.builder.build_in_bounds_gep(element, pointer, &[index], "") }.unwrap().into(),
+                    );
                 }
                 unsafe { self.builder.build_in_bounds_gep(i8_type, pointer, &[offset], "").unwrap().into() }
             },
